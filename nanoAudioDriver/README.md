@@ -21,6 +21,8 @@ Driver ASIO universal em C++ (COM In-Process Server 64-bit/32-bit) projetado par
 
 * `nanoAudioCaptureFifo.h`: FIFO da entrada com reamostrador (sinc + Kaiser), controle automático de nível e compensação de relógio.
 
+* `tests/nanoAudioFifoTest.cpp`: Teste automático do FIFO. Simula o loop de áudio com relógios, pacotes e carga da DAW variados, sem precisar de placa de som, e leva poucos segundos.
+
 * `nanoAudioVolume.h`: Consulta e compensação do volume do Windows na saída.
 
 * `nanoAudioConfig.cpp` / `nanoAudioConfigMain.cpp`: Painel de controle gráfico (usado pela DLL dentro da DAW e pelo `nanoAudioControlPanel.exe`).
@@ -45,7 +47,7 @@ cmake --build . --config Release
 
 ```
 
-O arquivo `nanoAudioDriver.dll` será gerado em `build/Release/nanoAudioDriver.dll`.
+O arquivo `nanoAudioDriver.dll` será gerado em `build/Release/nanoAudioDriver.dll`. Para rodar o teste do FIFO, execute `ctest -C Release` na mesma pasta.
 
 ### Usando Diretamente o Compilador MSVC (`cl.exe`)
 
@@ -73,7 +75,7 @@ O instalador:
 Dê um duplo clique no script:
 * **`Compilar_e_Gerar_Instalador.bat`**
 
-Ele compila as versões estáticas (64-bit e 32-bit), o painel e o atualizador, e gera o arquivo `nanoAudio_Setup_vX.Y.Z.exe` (versão lida de `nanoAudioVersion.h`) dentro da pasta `Output\`.
+Ele testa o FIFO de captura (se o teste falhar, nada é gerado), compila as versões estáticas (64-bit e 32-bit), o painel e o atualizador, e gera o arquivo `nanoAudio_Setup_vX.Y.Z.exe` (versão lida de `nanoAudioVersion.h`) dentro da pasta `Output\`.
 
 ---
 

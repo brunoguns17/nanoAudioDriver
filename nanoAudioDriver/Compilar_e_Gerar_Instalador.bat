@@ -53,19 +53,26 @@ set "UPDLIBS=-lwinhttp -lbcrypt -lrstrtmgr -lshell32 -luser32 -ladvapi32"
 if "%COMPILER%"=="CLANG" (
     echo [INFO] Compilador Clang/LLVM-MinGW detectado.
 
-    echo [1/4] Compilando nanoAudioDriver.dll ^(64-bit^)...
+    echo [1/5] Testando o FIFO de captura...
+    if not exist build mkdir build
+    clang++ -target x86_64-w64-windows-gnu %CFLAGS% -I. tests\nanoAudioFifoTest.cpp -o build\nanoAudioFifoTest.exe
+    if !errorLevel! neq 0 ( echo [ERRO] Falha ao compilar o teste do FIFO. & goto :FAIL )
+    build\nanoAudioFifoTest.exe
+    if !errorLevel! neq 0 ( echo [ERRO] O FIFO de captura não passou no teste. & goto :FAIL )
+
+    echo [2/5] Compilando nanoAudioDriver.dll ^(64-bit^)...
     clang++ -target x86_64-w64-windows-gnu -shared %CFLAGS% nanoAudioDriver.cpp nanoAudioConfig.cpp nanoAudioDriver.def %DRVLIBS% -o nanoAudioDriver.dll
     if !errorLevel! neq 0 ( echo [ERRO] Falha ao compilar DLL 64-bit. & goto :FAIL )
 
-    echo [2/4] Compilando nanoAudioDriver32.dll ^(32-bit^)...
+    echo [3/5] Compilando nanoAudioDriver32.dll ^(32-bit^)...
     clang++ -target i686-w64-windows-gnu -shared %CFLAGS% nanoAudioDriver.cpp nanoAudioConfig.cpp nanoAudioDriver.def %DRVLIBS% -o nanoAudioDriver32.dll
     if !errorLevel! neq 0 ( echo [ERRO] Falha ao compilar DLL 32-bit. & goto :FAIL )
 
-    echo [3/4] Compilando nanoAudioControlPanel.exe...
+    echo [4/5] Compilando nanoAudioControlPanel.exe...
     clang++ -target x86_64-w64-windows-gnu %CFLAGS% -mwindows -municode nanoAudioConfigMain.cpp nanoAudioConfig.cpp -lole32 -luuid -luser32 -lgdi32 -ladvapi32 -lcomctl32 -o nanoAudioControlPanel.exe
     if !errorLevel! neq 0 ( echo [ERRO] Falha ao compilar o Painel de Controle. & goto :FAIL )
 
-    echo [4/4] Compilando nanoAudioUpdater.exe...
+    echo [5/5] Compilando nanoAudioUpdater.exe...
     clang++ -target x86_64-w64-windows-gnu %CFLAGS% -mwindows -municode nanoAudioUpdater.cpp %UPDLIBS% -o nanoAudioUpdater.exe
     if !errorLevel! neq 0 ( echo [ERRO] Falha ao compilar o Atualizador. & goto :FAIL )
 ) else if "%COMPILER%"=="MSVC" (
@@ -75,6 +82,11 @@ if "%COMPILER%"=="CLANG" (
         goto :FAIL
     )
     call "!VCVARS64!" >nul
+    if not exist build mkdir build
+    cl /nologo /O2 /EHsc /std:c++17 /utf-8 /I. tests\nanoAudioFifoTest.cpp /Fobuild\ /Febuild\nanoAudioFifoTest.exe
+    if !errorLevel! neq 0 ( echo [ERRO] Falha ao compilar o teste do FIFO com MSVC. & goto :FAIL )
+    build\nanoAudioFifoTest.exe
+    if !errorLevel! neq 0 ( echo [ERRO] O FIFO de captura não passou no teste. & goto :FAIL )
     cl /nologo /LD /O2 /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE nanoAudioDriver.cpp nanoAudioConfig.cpp ole32.lib uuid.lib avrt.lib winmm.lib user32.lib gdi32.lib advapi32.lib comctl32.lib ksuser.lib /link /DEF:nanoAudioDriver.def /OUT:nanoAudioDriver.dll
     if !errorLevel! neq 0 ( echo [ERRO] Falha ao compilar DLL com MSVC. & goto :FAIL )
     cl /nologo /O2 /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE nanoAudioConfigMain.cpp nanoAudioConfig.cpp ole32.lib uuid.lib user32.lib gdi32.lib advapi32.lib comctl32.lib /link /SUBSYSTEM:WINDOWS /OUT:nanoAudioControlPanel.exe
