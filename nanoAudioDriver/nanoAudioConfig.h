@@ -73,11 +73,13 @@ inline LatencyEstimate EstimateLatency(long blockFrames, double sampleRate, bool
 // latência certa já no createBuffers(), antes de o áudio rodar. Os limites impedem que um travamento
 // isolado do PC deixe a latência alta para sempre. A rajada vai até 30 ms (3 períodos do mixer): a
 // Behringer USB chega a precisar de ~26 ms.
+// Os nomes com "2" deixam de lado o que as versões até a 2.7.2 salvaram no exclusivo: a rajada crescia a
+// cada reinício da entrada, e a latência não contava o que o hardware puxa adiantado.
 struct DeviceTuning { const wchar_t* shared; const wchar_t* exclusive; LONG minUs, maxUs; };
-inline const DeviceTuning kTuneBurst    = { L"SharedBurstUs",    L"ExclusiveBurstUs",         0,  30000 };
-inline const DeviceTuning kTuneMargin   = { L"SharedMarginUs",   L"ExclusiveMarginUs",        0,  12000 };
-inline const DeviceTuning kTuneOutExtra = { L"SharedOutExtraUs", L"ExclusiveOutExtraUs", -40000, 200000 };
-inline const DeviceTuning kTuneInExtra  = { L"SharedInExtraUs",  L"ExclusiveInExtraUs",  -40000, 200000 };
+inline const DeviceTuning kTuneBurst    = { L"SharedBurstUs",    L"ExclusiveBurst2Us",         0,  30000 };
+inline const DeviceTuning kTuneMargin   = { L"SharedMarginUs",   L"ExclusiveMarginUs",         0,  12000 };
+inline const DeviceTuning kTuneOutExtra = { L"SharedOutExtraUs", L"ExclusiveOutExtra2Us", -40000, 200000 };
+inline const DeviceTuning kTuneInExtra  = { L"SharedInExtraUs",  L"ExclusiveInExtraUs",   -40000, 200000 };
 
 long LoadDeviceTuning(const std::wstring& id, const DeviceTuning& t, bool exclusive, double sampleRate, bool* found = nullptr);
 void SaveDeviceTuning(const std::wstring& id, const DeviceTuning& t, bool exclusive, double frames, double sampleRate);
