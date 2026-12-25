@@ -62,7 +62,7 @@ cl /LD /O2 /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE nanoAudioDriver.cpp nano
 Baixe o instalador `nanoAudio_Setup_vX.Y.Z.exe` na [página de releases](https://github.com/brunoguns17/nanoAudioDriver/releases/latest) e execute-o.
 
 O instalador:
-* Instala os drivers nativos **64-bit** e **32-bit** em `C:\Program Files\nanoAudio`.
+* Instala os drivers nativos **64-bit** e **32-bit** em `C:\Program Files\nanoAudio`. A pasta é fixa: a verificação de atualizações roda como SYSTEM a partir dela, e ali só administradores gravam.
 * Registra automaticamente o servidor COM e as entradas ASIO para todas as DAWs (64-bit e 32-bit).
 * Adiciona a opção de desinstalação padrão no menu "Configurações > Aplicativos > Aplicativos Instalados" (ou Painel de Controle) do Windows.
 * Instala o aviso de atualizações (opção **"Avisar quando houver atualizações"**, marcada por padrão). Veja [Aviso de Atualizações](#aviso-de-atualizações).
@@ -155,6 +155,7 @@ O painel só lê esse arquivo local: nenhum acesso à internet acontece dentro d
 
 * **Desativar:** reinstale e desmarque **"Avisar quando houver atualizações"**, ou desative a tarefa no Agendador de Tarefas do Windows.
 * **Logs:** `C:\Program Files\nanoAudio\update.log` (verificação em segundo plano) e `%LOCALAPPDATA%\nanoAudio\update.log` (verificação/instalação pelo usuário).
+* **Instalações em outra pasta:** até a 2.7.2 dava para escolher a pasta. Fora de `Program Files`, um usuário comum poderia trocar o programa que a tarefa executa como SYSTEM; por isso, a atualização leva essas instalações para `C:\Program Files\nanoAudio`. A pasta antiga fica sem uso e pode ser apagada; só não rode o desinstalador que ficou nela, porque ele tiraria o registro do driver novo.
 * **Versões anteriores à 2.6.0** não têm o atualizador: instale uma versão nova manualmente uma vez.
 * **A versão 2.6.0** ainda instalava as atualizações sozinha, em segundo plano. Por isso, quem tem a 2.6.0 recebe a 2.6.1 automaticamente; dali em diante passa a valer o aviso no painel.
 * **Segurança:** ao clicar em "Atualizar agora", o atualizador instala com privilégios de administrador o que for publicado nas releases deste repositório. Proteja a conta do GitHub com autenticação em dois fatores.

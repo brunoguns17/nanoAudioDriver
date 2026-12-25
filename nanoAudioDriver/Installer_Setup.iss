@@ -24,6 +24,11 @@ AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
 VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\nanoAudio
+; A pasta não é escolhida: a tarefa de atualização roda como SYSTEM a partir dela e, numa pasta em que
+; usuários comuns gravam, qualquer um poderia trocar o .exe e ganhar o controle do PC.
+; UsePreviousAppDir=no traz para cá também quem instalou em outra pasta até a versão 2.7.2.
+DisableDirPage=yes
+UsePreviousAppDir=no
 DefaultGroupName=nanoAudio ASIO
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible

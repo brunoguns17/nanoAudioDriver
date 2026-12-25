@@ -33,6 +33,20 @@ if (-not $UpdaterPath -or -not (Test-Path -LiteralPath $UpdaterPath -PathType Le
     exit 1
 }
 
+# Como a tarefa roda como SYSTEM, o .exe precisa estar onde só administradores gravam. O instalador já usa
+# Program Files; isto cobre quem escolhe outra pasta pela linha de comando (/DIR=).
+if (-not $CurrentUserForTesting) {
+    $fullPath  = [IO.Path]::GetFullPath($UpdaterPath)
+    $protected = 'ProgramFiles', 'ProgramFilesX86' | Where-Object {
+        $fullPath.StartsWith([Environment]::GetFolderPath($_) + '\', [StringComparison]::OrdinalIgnoreCase)
+    }
+    if (-not $protected) {
+        Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+        Write-Error "Verificação automática desligada: $fullPath está fora de Program Files."
+        exit 1
+    }
+}
+
 $taskAction = New-ScheduledTaskAction -Execute $UpdaterPath -Argument '--silent' `
     -WorkingDirectory (Split-Path -Parent $UpdaterPath)
 
