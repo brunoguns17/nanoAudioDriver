@@ -598,12 +598,32 @@ static void UpdateLatencyDisplay(HWND hWnd, DialogState* pState) {
     }
 }
 
-// Dispositivo escolhido em uma das listas ("" = padrão do Windows)
-static std::wstring SelectedDeviceId(HWND hWnd, int comboId, const std::vector<AudioDeviceEntry>& devices) {
+// O dispositivo salvo pode estar fora da lista (USB desligado, por exemplo). Se ele não aparecesse, a
+// tela mostraria "Padrão do Windows", e salvar qualquer outra mudança apagaria a escolha.
+static void KeepSavedDevice(std::vector<AudioDeviceEntry>& devices, const wchar_t* id, const wchar_t* name) {
+    if (id[0] == L'\0') return;
+    for (const AudioDeviceEntry& d : devices) {
+        if (d.id == id) return;
+    }
+    devices.push_back({ id, name[0] ? name : L"Dispositivo salvo", false });
+}
+
+// O aviso vem antes do nome porque o fim de um nome longo não cabe no campo.
+static std::wstring DeviceLabel(const AudioDeviceEntry& d) {
+    return d.active ? d.name : L"Indisponível: " + d.name;
+}
+
+// Dispositivo escolhido em uma das listas (nullptr = padrão do Windows)
+static const AudioDeviceEntry* SelectedDevice(HWND hWnd, int comboId, const std::vector<AudioDeviceEntry>& devices) {
     HWND hCmb = GetDlgItem(hWnd, comboId);
     const int sel = (int)SendMessageW(hCmb, CB_GETCURSEL, 0, 0);
     const int dev = (int)SendMessageW(hCmb, CB_GETITEMDATA, sel, 0);
-    return (dev >= 0 && dev < (int)devices.size()) ? devices[dev].id : std::wstring();
+    return (dev >= 0 && dev < (int)devices.size()) ? &devices[dev] : nullptr;
+}
+
+static std::wstring SelectedDeviceId(HWND hWnd, int comboId, const std::vector<AudioDeviceEntry>& devices) {
+    const AudioDeviceEntry* dev = SelectedDevice(hWnd, comboId, devices);
+    return dev ? dev->id : std::wstring();
 }
 
 // Descobre os dispositivos que o driver usaria com as escolhas atuais da tela.
@@ -627,7 +647,10 @@ static void UpdateResolvedDevices(HWND hWnd, DialogState* st) {
 
 // Mostra o efeito do volume do Windows sobre o áudio da DAW.
 static void UpdateVolumeStatus(HWND hWnd, DialogState* st, bool withMixRate = true) {
-    const OutputDeviceInfo info = QueryOutputDevice(SelectedDeviceId(hWnd, IDC_CMB_OUT_DEV, st->outputDevices), withMixRate);
+    // Com o escolhido indisponível, vale o que o driver usa no lugar dele
+    const AudioDeviceEntry* dev  = SelectedDevice(hWnd, IDC_CMB_OUT_DEV, st->outputDevices);
+    const std::wstring      id   = !dev ? std::wstring() : dev->active ? dev->id : st->renderId;
+    const OutputDeviceInfo  info = QueryOutputDevice(id, withMixRate);
     if (info.mixRate > 0) st->mixRate = info.mixRate;
 
     HWND hCmbMod = GetDlgItem(hWnd, IDC_CMB_WASAPI_MODE);
@@ -932,7 +955,7 @@ static void PopulatePanelControls(HWND hWnd, DialogState* st) {
     idx = (int)SendMessageW(hCmbOut, CB_ADDSTRING, 0, (LPARAM)L"Padrão do Windows");
     SendMessageW(hCmbOut, CB_SETITEMDATA, idx, (LPARAM)-1);
     for (size_t i = 0; i < st->outputDevices.size(); ++i) {
-        idx = (int)SendMessageW(hCmbOut, CB_ADDSTRING, 0, (LPARAM)st->outputDevices[i].name.c_str());
+        idx = (int)SendMessageW(hCmbOut, CB_ADDSTRING, 0, (LPARAM)DeviceLabel(st->outputDevices[i]).c_str());
         SendMessageW(hCmbOut, CB_SETITEMDATA, idx, (LPARAM)i);
         if (cfg.outputDeviceId[0] != L'\0' && st->outputDevices[i].id == cfg.outputDeviceId) selOut = idx;
     }
@@ -964,7 +987,7 @@ static void PopulatePanelControls(HWND hWnd, DialogState* st) {
     idx = (int)SendMessageW(hCmbIn, CB_ADDSTRING, 0, (LPARAM)L"Padrão do Windows");
     SendMessageW(hCmbIn, CB_SETITEMDATA, idx, (LPARAM)-1);
     for (size_t i = 0; i < st->inputDevices.size(); ++i) {
-        idx = (int)SendMessageW(hCmbIn, CB_ADDSTRING, 0, (LPARAM)st->inputDevices[i].name.c_str());
+        idx = (int)SendMessageW(hCmbIn, CB_ADDSTRING, 0, (LPARAM)DeviceLabel(st->inputDevices[i]).c_str());
         SendMessageW(hCmbIn, CB_SETITEMDATA, idx, (LPARAM)i);
         if (cfg.inputDeviceId[0] != L'\0' && st->inputDevices[i].id == cfg.inputDeviceId) selIn = idx;
     }
@@ -1573,6 +1596,8 @@ bool ShowControlPanelWindow(
     state.workingConfig = inOutConfig ? *inOutConfig : LoadUserConfig();
     state.outputDevices = EnumerateAudioDevices(eRender);
     state.inputDevices  = EnumerateAudioDevices(eCapture);
+    KeepSavedDevice(state.outputDevices, state.workingConfig.outputDeviceId, state.workingConfig.outputDeviceName);
+    KeepSavedDevice(state.inputDevices, state.workingConfig.inputDeviceId, state.workingConfig.inputDeviceName);
     state.inDawMode     = inDawMode;
     state.autoBuffer    = (autoBufferFrames > 0) ? autoBufferFrames : 256;
     state.applied       = false;

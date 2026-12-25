@@ -109,6 +109,7 @@ O painel tem duas colunas (dispositivos à esquerda; latência, formato e modo W
 2. **Canais de Saída:** Selecione entre **2 Canais (Estéreo)**, **4 Canais (Quad)**, **6 Canais (5.1)** ou **8 Canais (7.1)**. O driver nunca anuncia à DAW mais canais do que o dispositivo tem.
    * **Ignorar o volume do Windows:** veja [Volume do Windows](#volume-do-windows).
 3. **🎙️ Entrada de Áudio (Recording):** Escolha o microfone ou interface de captura (ex: *BEHRINGER USB In*, *Microfone Realtek*), com opção de ativar/desativar a captura (Full Duplex).
+   * **Dispositivo desligado:** a saída ou a entrada escolhida continua na lista, marcada como *Indisponível*, e a escolha é mantida. Até ela voltar, o driver usa outro dispositivo disponível (em geral, o padrão do Windows).
 4. **Canais de Entrada:** Selecione **1 Canal (Mono)** ou **2 Canais (Estéreo In 1 / In 2)**.
 5. **🎛️ Sample Rate (Taxa de Amostragem):** Automático (a mesma taxa do Windows, sem conversão — recomendado), 44.1 kHz (44100 Hz), 48.0 kHz (48000 Hz), 88.2 kHz, 96.0 kHz ou 192.0 kHz.
 6. **Resolução de Bits (Bit Depth):** vale para o modo exclusivo (se o dispositivo não aceitar a escolhida, o driver usa a próxima que ele aceite). No compartilhado o áudio segue em 32-bit float.

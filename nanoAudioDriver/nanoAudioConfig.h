@@ -43,6 +43,7 @@ struct DriverUserConfig {
 struct AudioDeviceEntry {
     std::wstring id;
     std::wstring name;
+    bool         active = true;   // false: é o dispositivo salvo, mas não está disponível agora
 };
 
 // Fila de saída mantida no modo compartilhado: o que o Windows consome de uma vez (a rajada: um
