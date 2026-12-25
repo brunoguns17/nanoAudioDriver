@@ -127,7 +127,7 @@ O painel tem duas colunas (dispositivos à esquerda; latência, formato e modo W
    * 1024 samples (~21.3 ms a 48kHz — Projetos Pesados)
    * 2048 samples (~42.7 ms a 48kHz — Máxima Estabilidade)
 8. **Modo WASAPI:**
-   * **Modo Compartilhado (Shared):** Não bloqueia o Windows. Permite tocar na DAW e ouvir YouTube, Spotify e Discord simultaneamente.
+   * **Modo Compartilhado (Shared):** Não bloqueia o Windows. Permite tocar na DAW e ouvir YouTube, Spotify e Discord simultaneamente. O áudio da DAW não passa pelos efeitos da placa: veja [Efeitos do Windows e da Placa](#efeitos-do-windows-e-da-placa).
    * **Modo Exclusivo (Exclusive):** Monopoliza a interface, sem o mixer nem o volume por software do Windows. Os outros programas ficam sem som nesse dispositivo. Se o dispositivo não aceitar, o driver volta para o compartilhado. Em geral tem a menor latência, mas alguns notebooks (Realtek com Intel SST) guardam ~100 ms de áudio dentro da placa nesse modo. O driver mede isso e, depois do primeiro uso, o painel mostra no total: compare os dois modos.
 
 ### Volume do Windows
@@ -139,6 +139,14 @@ Com **Ignorar o volume do Windows** marcado (padrão), o driver aplica o ganho i
 * O mudo e o volume zero são respeitados, e a compensação é limitada a +30 dB.
 * Se o volume é do próprio hardware (ex.: Realtek), ele também vale para o WDM/KS e nada é alterado.
 * Para controlar o volume da DAW pelo Windows, desmarque a opção.
+
+### Efeitos do Windows e da Placa
+
+Muitos notebooks passam o som do Windows por efeitos (equalização, reforço de graves, "aprimoramentos") que mudam o timbre e atrasam o áudio. Em um Realtek eram 130 ms a mais, que nenhum relógio do Windows mostra. No modo compartilhado, o nanoAudio pede a saída sem esses efeitos, como em um driver ASIO nativo.
+
+* O timbre e o nível da DAW podem ficar diferentes dos outros programas, que continuam com os efeitos.
+* Os efeitos permanecem se o dispositivo não oferece a saída direta, ou se o volume dele é feito por software (comum em mesas e interfaces USB, que em geral não têm esses efeitos).
+* Para saber qual saída foi usada, procure `Saida WASAPI` em `%TEMP%\nanoAudio_log.txt`: a direta aparece como `sem efeitos`.
 
 ---
 

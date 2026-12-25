@@ -4,8 +4,8 @@
 //
 // - <initguid.h> vem antes das headers de dispositivo para que PKEY_Device_FriendlyName
 //   seja definido em qualquer compilador.
-// - Saída: modo compartilhado (com compensação do volume do Windows, veja
-//   nanoAudioVolume.h) ou exclusivo (direto no hardware).
+// - Saída: modo compartilhado (sem os efeitos do Windows e da placa, ou com compensação
+//   do volume do Windows, veja nanoAudioVolume.h) ou exclusivo (direto no hardware).
 // - Entrada: FIFO com controle automático de nível (nanoAudioCaptureFifo.h).
 // - O painel de controle fica em nanoAudioConfig.cpp.
 // ============================================================================
@@ -641,12 +641,14 @@ struct RenderStream {
     long                periodFrames = 480;
     bool                exclusive    = false;
     bool                usesEvent    = false;
+    bool                raw          = false;   // sem os efeitos do Windows e da placa
     HRESULT             hr           = E_FAIL;
 
     void Close() {
         SafeRelease(service);
         SafeRelease(client);
         usesEvent = false;
+        raw       = false;
     }
 };
 
@@ -786,18 +788,38 @@ static bool OpenRenderExclusive(IMMDevice* dev, double rate, long blockFrames, l
     return FinishRender(rs, blockFrames);
 }
 
+// Pede o stream sem os efeitos do Windows e da placa (modo "raw"). Eles mudam o som e podem atrasar muito:
+// em um notebook Realtek são 130 ms, que nenhum relógio do WASAPI mostra. Falha se o dispositivo não tem o modo.
+static HRESULT SetRawMode(IAudioClient* client) {
+    IAudioClient2* client2 = nullptr;
+    HRESULT hr = client->QueryInterface(__uuidof(IAudioClient2), reinterpret_cast<void**>(&client2));
+    if (FAILED(hr)) return hr;
+    AudioClientProperties props = {};
+    props.cbSize    = sizeof(props);
+    props.eCategory = AudioCategory_Other;
+    props.Options   = AUDCLNT_STREAMOPTIONS_RAW;
+    hr = client2->SetClientProperties(&props);
+    client2->Release();
+    return hr;
+}
+
 // Saída compartilhada: float 32-bit; o Windows converte taxa e canais se preciso.
-static bool OpenRenderShared(IMMDevice* dev, double rate, long blockFrames, HANDLE hEvent, RenderStream& rs) {
+static bool OpenRenderShared(IMMDevice* dev, double rate, long blockFrames, bool allowRaw, HANDLE hEvent, RenderStream& rs) {
     WORD  channels = 2;
     DWORD mask     = 0;
     GetMixLayout(dev, &channels, &mask);
     if (channels < 2) { channels = 2; mask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT; } // o Windows soma em mono
 
-    for (int attempt = 0; attempt < 2; ++attempt) { // 0 = por evento, 1 = por tempo
+    for (int attempt = allowRaw ? 0 : 1; attempt < 3; ++attempt) { // 0 = raw, 1 = comum, 2 = comum e por tempo
+        const bool byEvent = attempt < 2;
         rs.Close();
         // Um IAudioClient que falhou no Initialize não pode ser reutilizado: cria um novo.
         rs.hr = ActivateClient(dev, &rs.client);
         if (FAILED(rs.hr)) return false;
+        if (attempt == 0) {
+            rs.hr = SetRawMode(rs.client);
+            if (FAILED(rs.hr)) continue;
+        }
 
         const WAVEFORMATEXTENSIBLE fmt = MakeFormat(channels, mask, static_cast<DWORD>(rate), 32, 32, true, channels > 2);
         REFERENCE_TIME defPeriod = 100000;
@@ -807,17 +829,18 @@ static bool OpenRenderShared(IMMDevice* dev, double rate, long blockFrames, HAND
         // Espaço para o alvo crescer se o PC não acompanhar (ver "targetFill" no loop)
         const double frames = std::max<double>(blockFrames * 3.0, 1024.0) + rs.periodFrames * 2.0;
         DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | AUDCLNT_STREAMFLAGS_NOPERSIST;
-        if (attempt == 0) flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+        if (byEvent) flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
         rs.hr = rs.client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, static_cast<REFERENCE_TIME>(1e7 * frames / rate + 0.5), 0,
                                       &fmt.Format, &kAudioSessionGuid);
-        if (SUCCEEDED(rs.hr) && attempt == 0) rs.hr = rs.client->SetEventHandle(hEvent);
+        if (SUCCEEDED(rs.hr) && byEvent) rs.hr = rs.client->SetEventHandle(hEvent);
         if (FAILED(rs.hr)) continue;
 
         rs.kind       = SampleKind::Float32;
         rs.channels   = channels;
         rs.blockAlign = fmt.Format.nBlockAlign;
         rs.exclusive  = false;
-        rs.usesEvent  = (attempt == 0);
+        rs.usesEvent  = byEvent;
+        rs.raw        = (attempt == 0);
         if (FinishRender(rs, blockFrames)) return true;
     }
     rs.Close();
@@ -980,20 +1003,29 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
     // ------------------------------------------------------------------------
     RenderStream rs;
     bool renderOk = false;
+    auto openShared = [&](bool allowRaw) {
+        renderOk = OpenRenderShared(pRenderDevice, sampleRate, blockFrames, allowRaw, m_renderEvent, rs);
+        if (renderOk) SetupRenderSession(rs.client, cfg.ignoreWindowsVolume);
+    };
     if (pRenderDevice) {
         if (cfg.useExclusiveMode) {
             renderOk = OpenRenderExclusive(pRenderDevice, sampleRate, blockFrames, cfg.bitDepth, rs);
             if (!renderOk) NanoLog(L"Saida exclusiva indisponivel (hr=0x%08lX). Usando modo compartilhado.", static_cast<unsigned long>(rs.hr));
         }
-        if (!renderOk) renderOk = OpenRenderShared(pRenderDevice, sampleRate, blockFrames, m_renderEvent, rs);
+        if (!renderOk) {
+            // Sem os efeitos só onde o volume é do próprio hardware: o volume por software do Windows (e a
+            // compensação dele) só foi verificado no caminho comum
+            const nanoAudioVolume::EndpointVolume v = nanoAudioVolume::Query(pRenderDevice);
+            openShared(v.valid && !v.software);
+        }
     }
-    NanoLog(L"Saida WASAPI: hr=0x%08lX | %ls %ls | canais=%ld | buffer=%u frames | evento=%ls | OK=%ls",
-            static_cast<unsigned long>(rs.hr), rs.exclusive ? L"exclusivo" : L"compartilhado", SampleKindName(rs.kind),
-            rs.channels, rs.bufferFrames, rs.usesEvent ? L"sim" : L"nao", renderOk ? L"SIM" : L"NAO (usando relogio interno)");
+    NanoLog(L"Saida WASAPI: hr=0x%08lX | %ls%ls %ls | canais=%ld | buffer=%u frames | evento=%ls | OK=%ls",
+            static_cast<unsigned long>(rs.hr), rs.exclusive ? L"exclusivo" : L"compartilhado", rs.raw ? L" sem efeitos" : L"",
+            SampleKindName(rs.kind), rs.channels, rs.bufferFrames, rs.usesEvent ? L"sim" : L"nao",
+            renderOk ? L"SIM" : L"NAO (usando relogio interno)");
 
     nanoAudioVolume::Compensator volume;
     if (renderOk && !rs.exclusive) {
-        SetupRenderSession(rs.client, cfg.ignoreWindowsVolume);
         const nanoAudioVolume::EndpointVolume ev = nanoAudioVolume::Query(pRenderDevice);
         const bool compensating = cfg.ignoreWindowsVolume && volume.Start(pRenderDevice, rs.channels);
         NanoLog(L"Volume do Windows na saida: %.0f%% (%.1f dB, %ls%ls) | compensacao=%ls (%+.1f dB)",
@@ -1068,7 +1100,16 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
     if (renderOk) {
         writeSilence(rs.bufferFrames);
         const double beforeStart = qpcSeconds();
-        const HRESULT hrStart = rs.client->Start();
+        HRESULT hrStart = rs.client->Start();
+        if (FAILED(hrStart) && rs.raw) {
+            NanoLog(L"A saida sem efeitos nao iniciou (hr=0x%08lX). Usando a comum.", static_cast<unsigned long>(hrStart));
+            openShared(false);
+            framesWritten = 0;
+            if (renderOk) {
+                writeSilence(rs.bufferFrames);
+                hrStart = rs.client->Start();
+            }
+        }
         // O Start() leva 3 a 4 ms. Com o PC ocupado a resposta demora mais, mas a placa já está tocando
         renderStart = std::min(qpcSeconds(), beforeStart + 0.004);
         if (FAILED(hrStart)) {
