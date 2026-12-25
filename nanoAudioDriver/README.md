@@ -104,7 +104,7 @@ Esse modo não instala o aviso de atualizações.
 
 O driver inclui um Painel de Controle nativo em Win32 que pode ser aberto tanto de **dentro de qualquer DAW** (ao clicar em *Control Panel* / *Driver Settings*) quanto diretamente pelo **Menu Iniciar** ou área de trabalho via **`nanoAudioControlPanel.exe`**.
 
-O painel tem duas colunas (dispositivos à esquerda; latência, formato e modo WASAPI à direita) e mostra no cabeçalho a **latência por buffer** (verde até 5 ms, amarelo até 12,5 ms, vermelho acima disso) e, abaixo, o **total de entrada e saída que a DAW mostra**, recalculados ao vivo conforme o buffer, o sample rate e o modo escolhidos. O total é *mínimo* até o driver medir os dispositivos e *medido* depois disso. Ele inclui o que o mixer do Windows acrescenta, por isso no modo compartilhado muda pouco entre buffers pequenos; drivers USB antigos somam a própria latência. Com o áudio rodando, o driver mede a latência real e a informa à DAW, que a usa para alinhar as gravações. A janela usa o visual moderno do Windows; o `nanoAudioControlPanel.exe` fica nítido em telas com zoom de 125%, 150% etc. (dentro da DAW, a nitidez depende do modo de DPI da própria DAW).
+O painel tem duas colunas (dispositivos à esquerda; latência, formato e modo WASAPI à direita) e mostra no cabeçalho a **latência por buffer** (verde até 5 ms, amarelo até 12,5 ms, vermelho acima disso) e, abaixo, o **total de entrada e saída que a DAW mostra**, recalculados ao vivo conforme o buffer, o sample rate e o modo escolhidos. O total é *mínimo* até o driver medir os dispositivos e *medido* depois disso. Ele inclui o que o mixer do Windows acrescenta, por isso no modo compartilhado muda pouco entre buffers pequenos; drivers USB antigos somam a própria latência. Com o áudio rodando, o driver mede a latência pelos relógios do Windows e a informa à DAW, que a usa para alinhar as gravações (o processamento interno de algumas placas não aparece nessa medida). A janela usa o visual moderno do Windows; o `nanoAudioControlPanel.exe` fica nítido em telas com zoom de 125%, 150% etc. (dentro da DAW, a nitidez depende do modo de DPI da própria DAW).
 
 ### O que pode ser configurado:
 1. **🎧 Saída de Áudio (Playback):** Escolha qual placa ou interface reproduz o som (ex: *BEHRINGER USB Audio*, *Alto-falantes Realtek*, etc.) ou mantenha no *Padrão do Windows*.
@@ -128,7 +128,7 @@ O painel tem duas colunas (dispositivos à esquerda; latência, formato e modo W
    * 2048 samples (~42.7 ms a 48kHz — Máxima Estabilidade)
 8. **Modo WASAPI:**
    * **Modo Compartilhado (Shared):** Não bloqueia o Windows. Permite tocar na DAW e ouvir YouTube, Spotify e Discord simultaneamente.
-   * **Modo Exclusivo (Exclusive):** Monopoliza a interface: menor latência, sem o mixer nem o volume por software do Windows. Os outros programas ficam sem som nesse dispositivo. Se o dispositivo não aceitar, o driver volta para o compartilhado.
+   * **Modo Exclusivo (Exclusive):** Monopoliza a interface, sem o mixer nem o volume por software do Windows. Os outros programas ficam sem som nesse dispositivo. Se o dispositivo não aceitar, o driver volta para o compartilhado. Em geral tem a menor latência, mas alguns notebooks (Realtek com Intel SST) guardam ~100 ms de áudio dentro da placa nesse modo. O driver mede isso e, depois do primeiro uso, o painel mostra no total: compare os dois modos.
 
 ### Volume do Windows
 

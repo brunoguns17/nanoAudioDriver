@@ -29,6 +29,11 @@
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "advapi32.lib")
 
+// Timer de alta resolução (Windows 10 1803). SDKs mais antigos não têm a constante.
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
 // Exportações padrão do servidor COM In-Process
 #pragma comment(linker, "/EXPORT:DllGetClassObject,PRIVATE")
 #pragma comment(linker, "/EXPORT:DllCanUnloadNow,PRIVATE")
@@ -770,7 +775,8 @@ static bool FinishRender(RenderStream& rs, long blockFrames) {
 }
 
 // Saída exclusiva por tempo (sem evento): o mesmo loop por "padding" do modo compartilhado serve
-// para os dois, e funciona em drivers que não suportam eventos no modo exclusivo.
+// para os dois, e funciona em drivers que não suportam eventos no modo exclusivo. Por evento seria pior:
+// em uma Realtek com período de 3 ms, os avisos chegam em pares, com até 6,8 ms entre eles.
 static bool OpenRenderExclusive(IMMDevice* dev, double rate, long blockFrames, long bitDepth, RenderStream& rs) {
     const REFERENCE_TIME dur = static_cast<REFERENCE_TIME>(10000000.0 * (blockFrames * 2 + rate * 0.030) / rate + 0.5);
     rs.hr = InitExclusive(dev, static_cast<DWORD>(rate), bitDepth, dur, &rs.client, &rs.kind, &rs.channels, &rs.blockAlign);
@@ -1012,6 +1018,27 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
         }
     }
 
+    LARGE_INTEGER qpcFreq, qpcStart;
+    QueryPerformanceFrequency(&qpcFreq);
+    auto qpcSeconds = [&]() {
+        LARGE_INTEGER q;
+        QueryPerformanceCounter(&q);
+        return static_cast<double>(q.QuadPart) / static_cast<double>(qpcFreq.QuadPart);
+    };
+
+    // Espera curta. Pedir 1 ms ao WaitForSingleObject dá ~2 ms na prática (até 3); com o timer de alta
+    // resolução são ~0,8 ms, e a fila de saída pode ser menor. Retorna true no stop().
+    HANDLE pollTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    auto waitPoll = [&]() {
+        LARGE_INTEGER due;
+        due.QuadPart = -5000;   // 0,5 ms
+        if (!pollTimer || !SetWaitableTimer(pollTimer, &due, 0, nullptr, nullptr, FALSE)) {
+            return WaitForSingleObject(m_stopEvent, 1) == WAIT_OBJECT_0;
+        }
+        const HANDLE handles[2] = { m_stopEvent, pollTimer };
+        return WaitForMultipleObjects(2, handles, FALSE, 20) == WAIT_OBJECT_0;
+    };
+
     // ------------------------------------------------------------------------
     // 3. INÍCIO DA SAÍDA E CALIBRAÇÃO
     //    Toca 400 ms de silêncio medindo quantos frames o dispositivo consome de uma vez
@@ -1023,8 +1050,10 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
     const std::wstring captureId = EndpointId(pCaptureDevice);
     const long savedBurst  = LoadDeviceTuning(renderId, kTuneBurst, rs.exclusive, sampleRate);
     const long savedMargin = LoadDeviceTuning(captureId, kTuneMargin, cs.exclusive, sampleRate);
-    long targetFill  = 0;
-    long burstFrames = rs.periodFrames;
+    long   targetFill  = 0;
+    long   burstFrames = rs.periodFrames;
+    double aheadFrames = 0.0;   // exclusivo: frames que o hardware já puxou e ainda não tocou
+    double renderStart = 0.0;
     HANDLE waitHandles[2] = { m_stopEvent, m_renderEvent };
     uint64_t framesWritten = 0;
 
@@ -1038,7 +1067,10 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
 
     if (renderOk) {
         writeSilence(rs.bufferFrames);
+        const double beforeStart = qpcSeconds();
         const HRESULT hrStart = rs.client->Start();
+        // O Start() leva 3 a 4 ms. Com o PC ocupado a resposta demora mais, mas a placa já está tocando
+        renderStart = std::min(qpcSeconds(), beforeStart + 0.004);
         if (FAILED(hrStart)) {
             renderOk = false;
             NanoLog(L"Falha ao iniciar a saida (hr=0x%08lX); usando relogio interno.", static_cast<unsigned long>(hrStart));
@@ -1049,29 +1081,47 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
         const DWORD windowMs = 6; // consumos quase simultâneos contam como um só
         long   burst = 0;
         size_t idx   = 0;
+        double lastPoll = renderStart, aheadSum = 0.0;
+        long   aheadCount = 0;
         const DWORD t0 = timeGetTime();
         while (timeGetTime() - t0 < 400) {
-            const DWORD w = rs.usesEvent ? WaitForMultipleObjects(2, waitHandles, FALSE, 20) : WaitForSingleObject(m_stopEvent, 1);
+            if (rs.usesEvent ? WaitForMultipleObjects(2, waitHandles, FALSE, 20) == WAIT_OBJECT_0 : waitPoll()) break;
             UINT32 padding = 0;
-            if (w == WAIT_OBJECT_0 || FAILED(rs.client->GetCurrentPadding(&padding))) break;
+            const double polled = qpcSeconds();
+            if (FAILED(rs.client->GetCurrentPadding(&padding))) break;
+            const double waited = polled - lastPoll;
+            lastPoll = polled;
             const long drop = static_cast<long>(rs.bufferFrames) - static_cast<long>(padding);
             if (drop <= 0) continue;
+            const double ahead = static_cast<double>(framesWritten) - padding - (polled - renderStart) * sampleRate;
             writeSilence(static_cast<UINT32>(drop));
             const DWORD now = timeGetTime();
             if (now - t0 < 60) continue; // na partida o mixer puxa mais para encher a própria fila
+            if (rs.exclusive) {
+                // Se esta thread demorou a acordar, o que tocou nesse meio-tempo não é rajada. Sem o timer de
+                // alta resolução a demora é a regra, e conta como rajada para a fila cobri-la.
+                const double late = pollTimer ? std::max(0.0, waited - 0.001) : 0.0;
+                burst     = std::max(burst, static_cast<long>(std::ceil(drop - late * sampleRate)));
+                aheadSum += ahead;
+                ++aheadCount;
+                continue;
+            }
             recent[idx++ % 8] = { now, drop };
             long sum = 0;
             for (const Drop& d : recent) {
                 if (d.frames > 0 && now - d.ms <= windowMs) sum += d.frames;
             }
-            burst = std::max(burst, rs.exclusive ? drop : sum);
+            burst = std::max(burst, sum);
         }
+        // Logo depois de puxar uma rajada, o hardware tem pelo menos ela adiantada
+        aheadFrames = std::max<double>(burst, aheadCount > 0 ? aheadSum / aheadCount : 0.0);
         burst       = std::max(burst, savedBurst);
         burstFrames = rs.exclusive ? std::max<long>(burst, 1) : std::clamp<long>(burst, rs.periodFrames, rs.periodFrames * 3);
         targetFill  = rs.exclusive ? burstFrames + blockFrames * 2 + static_cast<long>(sampleRate * 0.002)
                                    : SharedRenderTarget(blockFrames, burstFrames, rs.periodFrames);
         targetFill  = std::min<long>(static_cast<long>(rs.bufferFrames), targetFill);
-        NanoLog(L"Saida calibrada: periodo=%ld | rajada=%ld (salva=%ld) | fila-alvo=%ld frames", rs.periodFrames, burstFrames, savedBurst, targetFill);
+        NanoLog(L"Saida calibrada: periodo=%ld | rajada=%ld (salva=%ld) | fila-alvo=%ld | adiantado no hardware=%.0f frames",
+                rs.periodFrames, burstFrames, savedBurst, targetFill, rs.exclusive ? aheadFrames : 0.0);
     }
 
     // ------------------------------------------------------------------------
@@ -1097,23 +1147,14 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
     for (size_t c = 0; c < curGain.size(); ++c) curGain[c] = volume.Gain(static_cast<long>(c));
     const float gainCoef = static_cast<float>(1.0 - std::exp(-blockFrames / (sampleRate * 0.010)));
 
-    LARGE_INTEGER qpcFreq, qpcStart;
-    QueryPerformanceFrequency(&qpcFreq);
     QueryPerformanceCounter(&qpcStart);
-    auto qpcSeconds = [&]() {
-        LARGE_INTEGER q;
-        QueryPerformanceCounter(&q);
-        return static_cast<double>(q.QuadPart) / static_cast<double>(qpcFreq.QuadPart);
-    };
 
     // Latência REAL, pelos relógios do WASAPI: quando foi captada a próxima amostra a entregar à
     // DAW e quando vai tocar a próxima a ser gravada. A soma é o que a DAW usa para alinhar gravações.
-    // No modo exclusivo a posição informada por alguns drivers não é confiável (na Realtek começa com
-    // ~100 ms de erro): ali vale a fila, mais o passo em trânsito no hardware e a latência declarada.
+    // No modo exclusivo vale a fila mais o que o hardware puxou adiantado (medido na calibração). Isso pode
+    // ser muito: uma Realtek com Intel SST engole ~100 ms na partida e fica com eles até o fim.
     IAudioClock*   renderClock     = nullptr;
     UINT64         renderClockFreq = 0;
-    REFERENCE_TIME hwLatency       = 0;
-    if (renderOk && rs.exclusive) rs.client->GetStreamLatency(&hwLatency);
     if (renderOk && !rs.exclusive && (FAILED(rs.client->GetService(__uuidof(IAudioClock), reinterpret_cast<void**>(&renderClock))) ||
                      FAILED(renderClock->GetFrequency(&renderClockFreq)) || renderClockFreq == 0)) {
         SafeRelease(renderClock);
@@ -1131,7 +1172,7 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
         if (rs.exclusive) {
             UINT32 padding = 0;
             if (FAILED(rs.client->GetCurrentPadding(&padding))) return;
-            out = static_cast<double>(padding) + burstFrames + static_cast<double>(hwLatency) * sampleRate / 1e7;
+            out = static_cast<double>(padding) + aheadFrames;
         } else {
             UINT64 pos = 0, posQpc = 0;
             if (!renderClock || FAILED(renderClock->GetPosition(&pos, &posQpc)) || posQpc == 0) return;
@@ -1264,7 +1305,7 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
             if (!renderOk || FAILED(rs.client->GetCurrentPadding(&queued))) queued = 0;
             const double deadline = qpcSeconds() + std::min(0.004, static_cast<double>(queued) * 0.5 / sampleRate);
             while (captureOk && fifo.Starving() && qpcSeconds() < deadline) {
-                if (WaitForSingleObject(m_stopEvent, 1) == WAIT_OBJECT_0) break;
+                if (waitPoll()) break;
                 drainCapture();
             }
         }
@@ -1335,14 +1376,15 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
     bool resetRequested = false;
 
     while (m_running.load(std::memory_order_relaxed)) {
-        const DWORD waitResult = (renderOk && rs.usesEvent)
-            ? WaitForMultipleObjects(2, waitHandles, FALSE, blockMs * 2 + 10)
-            : WaitForSingleObject(m_stopEvent, 1);
-        if (waitResult == WAIT_OBJECT_0) break; // stop()
+        const bool stopping = (renderOk && rs.usesEvent)
+            ? WaitForMultipleObjects(2, waitHandles, FALSE, blockMs * 2 + 10) == WAIT_OBJECT_0
+            : waitPoll();
+        if (stopping) break; // stop()
 
+        const int restartsBefore = captureRestarts;
         drainCapture();
 
-        bool firstPass = true;
+        bool firstPass = true, handled = false;
         for (int guard = 0; guard < 256 && m_running.load(std::memory_order_relaxed); ++guard) {
             if (renderOk) {
                 UINT32 padding = 0;
@@ -1354,13 +1396,21 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
                     onDeviceLost(L"saida", hp);
                     break;
                 }
-                if (firstPass && padding == 0 && statBlocks > 0) {
+                // No exclusivo a fila é curta e pode esvaziar durante o cálculo da DAW: então, logo depois de
+                // gravar um bloco, só há ele na fila
+                const bool emptied = firstPass ? padding == 0 : rs.exclusive && static_cast<long>(padding) <= blockFrames;
+                if (emptied && !handled && statBlocks > 0) {
                     // A fila esvaziou (estalo): passa a manter mais áudio adiantado. O acréscimo entra
                     // como silêncio; produzido pela DAW, ele consumiria a folga do FIFO de entrada.
+                    // Se foi o reinício da entrada que segurou esta thread, a fila não tem culpa e fica como está.
                     ++statOutUnderruns;
-                    const long wanted = rs.exclusive ? targetFill + std::max<long>(blockFrames, rs.periodFrames / 2)
-                                                     : std::max(targetFill + std::max<long>(blockFrames, rs.periodFrames / 2),
-                                                                SharedRenderTarget(blockFrames, rs.periodFrames * 2, rs.periodFrames));
+                    handled = true;   // uma vez por despertar: enquanto a fila se refaz, ela ainda parece vazia
+                    long wanted = targetFill;
+                    if (captureRestarts == restartsBefore) {
+                        wanted = rs.exclusive ? targetFill + std::max(burstFrames / 2, static_cast<long>(sampleRate * 0.002))
+                                              : std::max(targetFill + std::max<long>(blockFrames, rs.periodFrames / 2),
+                                                         SharedRenderTarget(blockFrames, rs.periodFrames * 2, rs.periodFrames));
+                    }
                     const long grown  = std::min<long>(static_cast<long>(rs.bufferFrames), wanted);
                     writeSilence(static_cast<UINT32>(std::max<long>(0, grown - targetFill)));
                     targetFill = grown;
@@ -1433,6 +1483,7 @@ DWORD UniversalWasapiAsioDriver::RunRealTimeAudioLoop() {
     SafeRelease(pRenderDevice);
     SafeRelease(pEnum);
 
+    if (pollTimer) CloseHandle(pollTimer);
     if (hMmcss) AvRevertMmThreadCharacteristics(hMmcss);
     timeEndPeriod(1);
     if (SUCCEEDED(hrCom)) CoUninitialize();
